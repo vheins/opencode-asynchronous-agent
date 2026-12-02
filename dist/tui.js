@@ -1642,7 +1642,8 @@ function ResponsiveDock(props) {
   const theme = () => props.api.theme.current;
   const now = createClock();
   useDbSizePoll();
-  const width = () => Math.max(1, (size().width || 80) - 2);
+  const NATIVE_RESERVE = 30;
+  const width = () => Math.max(1, (size().width || 80) - 2 - (props.compact ? NATIVE_RESERVE : 0));
   const segments = () => {
     const list = [{
       text: `Asynchronous Agent \xB7 v${"0.14.1"}`,
@@ -1681,16 +1682,18 @@ function ResponsiveDock(props) {
       tone: "accent",
       priority: 4
     });
-    list.push({
-      text: ` | ${props.api.state.vcs?.branch ?? "local"}`,
-      tone: "muted",
-      priority: 5
-    });
-    list.push({
-      text: ` | ${clockLabel(now())}`,
-      tone: "muted",
-      priority: 6
-    });
+    if (!props.compact) {
+      list.push({
+        text: ` | ${props.api.state.vcs?.branch ?? "local"}`,
+        tone: "muted",
+        priority: 5
+      });
+      list.push({
+        text: ` | ${clockLabel(now())}`,
+        tone: "muted",
+        priority: 6
+      });
+    }
     return fitStatus(list, width());
   };
   const open = () => props.api.ui.dialog.replace(() => _$createComponent(props.api.ui.Dialog, {
@@ -1735,47 +1738,72 @@ function ResponsiveDock(props) {
   }]);
   if (unregister)
     onCleanup(unregister);
+  const content = () => (() => {
+    var _el$103 = _$createElement("text");
+    _$setProp(_el$103, "wrapMode", "none");
+    _$setProp(_el$103, "truncate", true);
+    _$insert(_el$103, _$createComponent(For, {
+      get each() {
+        return segments();
+      },
+      children: (segment, index) => (() => {
+        var _el$104 = _$createElement("span");
+        _$insert(_el$104, (() => {
+          var _c$6 = _$memo(() => !!(segment.tone === "primary" && index() === 0));
+          return () => _c$6() ? (() => {
+            var _el$105 = _$createElement("b");
+            _$insert(_el$105, () => segment.text);
+            return _el$105;
+          })() : segment.text;
+        })());
+        _$effect((_$p) => _$setProp(_el$104, "style", {
+          fg: segment.tone === "primary" ? theme().primary : segment.tone === "accent" ? theme().primary : theme().textMuted
+        }, _$p));
+        return _el$104;
+      })()
+    }));
+    return _el$103;
+  })();
   return _$createComponent(Show, {
     get when() {
       return !props.sidebarVisible;
     },
     get children() {
-      var _el$103 = _$createElement("box"), _el$104 = _$createElement("text");
-      _$insertNode(_el$103, _el$104);
-      _$setProp(_el$103, "width", "100%");
-      _$setProp(_el$103, "flexShrink", 0);
-      _$setProp(_el$103, "paddingLeft", 1);
-      _$setProp(_el$103, "paddingRight", 1);
-      _$setProp(_el$103, "onMouseDown", (event) => {
-        if (event.button === 0) {
-          event.stopPropagation();
-          open();
+      return _$createComponent(Show, {
+        get when() {
+          return !props.compact;
+        },
+        get fallback() {
+          return (() => {
+            var _el$107 = _$createElement("box");
+            _$setProp(_el$107, "flexShrink", 0);
+            _$setProp(_el$107, "onMouseDown", (event) => {
+              if (event.button === 0) {
+                event.stopPropagation();
+                open();
+              }
+            });
+            _$insert(_el$107, content);
+            return _el$107;
+          })();
+        },
+        get children() {
+          var _el$106 = _$createElement("box");
+          _$setProp(_el$106, "width", "100%");
+          _$setProp(_el$106, "flexShrink", 0);
+          _$setProp(_el$106, "paddingLeft", 1);
+          _$setProp(_el$106, "paddingRight", 1);
+          _$setProp(_el$106, "onMouseDown", (event) => {
+            if (event.button === 0) {
+              event.stopPropagation();
+              open();
+            }
+          });
+          _$insert(_el$106, content);
+          _$effect((_$p) => _$setProp(_el$106, "backgroundColor", theme().backgroundPanel, _$p));
+          return _el$106;
         }
       });
-      _$setProp(_el$104, "wrapMode", "none");
-      _$setProp(_el$104, "truncate", true);
-      _$insert(_el$104, _$createComponent(For, {
-        get each() {
-          return segments();
-        },
-        children: (segment, index) => (() => {
-          var _el$105 = _$createElement("span");
-          _$insert(_el$105, (() => {
-            var _c$6 = _$memo(() => !!(segment.tone === "primary" && index() === 0));
-            return () => _c$6() ? (() => {
-              var _el$106 = _$createElement("b");
-              _$insert(_el$106, () => segment.text);
-              return _el$106;
-            })() : segment.text;
-          })());
-          _$effect((_$p) => _$setProp(_el$105, "style", {
-            fg: segment.tone === "primary" ? theme().primary : segment.tone === "accent" ? theme().primary : theme().textMuted
-          }, _$p));
-          return _el$105;
-        })()
-      }));
-      _$effect((_$p) => _$setProp(_el$103, "backgroundColor", theme().backgroundPanel, _$p));
-      return _el$103;
     }
   });
 }
@@ -1785,66 +1813,66 @@ function StatusBar(props) {
   const now = createClock();
   useDbSizePoll();
   return (() => {
-    var _el$107 = _$createElement("box"), _el$108 = _$createElement("text"), _el$109 = _$createElement("b"), _el$110 = _$createTextNode(`Asynchronous Agent \xB7 v`), _el$115 = _$createElement("text");
-    _$insertNode(_el$107, _el$108);
-    _$insertNode(_el$107, _el$115);
-    _$setProp(_el$107, "flexDirection", "row");
-    _$setProp(_el$107, "justifyContent", "space-between");
-    _$setProp(_el$107, "paddingLeft", 1);
-    _$setProp(_el$107, "paddingRight", 1);
-    _$setProp(_el$107, "width", "100%");
-    _$setProp(_el$107, "height", 1);
-    _$setProp(_el$107, "flexShrink", 0);
+    var _el$108 = _$createElement("box"), _el$109 = _$createElement("text"), _el$110 = _$createElement("b"), _el$111 = _$createTextNode(`Asynchronous Agent \xB7 v`), _el$116 = _$createElement("text");
     _$insertNode(_el$108, _el$109);
+    _$insertNode(_el$108, _el$116);
+    _$setProp(_el$108, "flexDirection", "row");
+    _$setProp(_el$108, "justifyContent", "space-between");
+    _$setProp(_el$108, "paddingLeft", 1);
+    _$setProp(_el$108, "paddingRight", 1);
+    _$setProp(_el$108, "width", "100%");
+    _$setProp(_el$108, "height", 1);
+    _$setProp(_el$108, "flexShrink", 0);
     _$insertNode(_el$109, _el$110);
-    _$insert(_el$109, "0.14.1", null);
-    _$insert(_el$107, _$createComponent(Show, {
+    _$insertNode(_el$110, _el$111);
+    _$insert(_el$110, "0.14.1", null);
+    _$insert(_el$108, _$createComponent(Show, {
       get when() {
         return size().width >= 65;
       },
       get children() {
-        var _el$111 = _$createElement("text");
-        _$insert(_el$111, () => mcpPluginLabel(props.api));
-        _$effect((_$p) => _$setProp(_el$111, "fg", theme().textMuted, _$p));
-        return _el$111;
+        var _el$112 = _$createElement("text");
+        _$insert(_el$112, () => mcpPluginLabel(props.api));
+        _$effect((_$p) => _$setProp(_el$112, "fg", theme().textMuted, _$p));
+        return _el$112;
       }
-    }), _el$115);
-    _$insert(_el$107, _$createComponent(Show, {
+    }), _el$116);
+    _$insert(_el$108, _$createComponent(Show, {
       get when() {
         return size().width >= 80;
       },
       get children() {
-        var _el$112 = _$createElement("text"), _el$113 = _$createTextNode(`DB `);
-        _$insertNode(_el$112, _el$113);
-        _$insert(_el$112, () => dbSize() ?? "\u2014", null);
-        _$effect((_$p) => _$setProp(_el$112, "fg", theme().textMuted, _$p));
-        return _el$112;
+        var _el$113 = _$createElement("text"), _el$114 = _$createTextNode(`DB `);
+        _$insertNode(_el$113, _el$114);
+        _$insert(_el$113, () => dbSize() ?? "\u2014", null);
+        _$effect((_$p) => _$setProp(_el$113, "fg", theme().textMuted, _$p));
+        return _el$113;
       }
-    }), _el$115);
-    _$insert(_el$107, _$createComponent(Show, {
+    }), _el$116);
+    _$insert(_el$108, _$createComponent(Show, {
       get when() {
         return size().width >= 95;
       },
       get children() {
-        var _el$114 = _$createElement("text");
-        _$insert(_el$114, () => clockLabel(now()));
-        _$effect((_$p) => _$setProp(_el$114, "fg", theme().textMuted, _$p));
-        return _el$114;
+        var _el$115 = _$createElement("text");
+        _$insert(_el$115, () => clockLabel(now()));
+        _$effect((_$p) => _$setProp(_el$115, "fg", theme().textMuted, _$p));
+        return _el$115;
       }
-    }), _el$115);
-    _$insert(_el$115, () => props.api.state.vcs?.branch ?? "local");
+    }), _el$116);
+    _$insert(_el$116, () => props.api.state.vcs?.branch ?? "local");
     _$effect((_p$) => {
       var _v$26 = theme().backgroundPanel, _v$27 = theme().primary, _v$28 = theme().textMuted;
-      _v$26 !== _p$.e && (_p$.e = _$setProp(_el$107, "backgroundColor", _v$26, _p$.e));
-      _v$27 !== _p$.t && (_p$.t = _$setProp(_el$108, "fg", _v$27, _p$.t));
-      _v$28 !== _p$.a && (_p$.a = _$setProp(_el$115, "fg", _v$28, _p$.a));
+      _v$26 !== _p$.e && (_p$.e = _$setProp(_el$108, "backgroundColor", _v$26, _p$.e));
+      _v$27 !== _p$.t && (_p$.t = _$setProp(_el$109, "fg", _v$27, _p$.t));
+      _v$28 !== _p$.a && (_p$.a = _$setProp(_el$116, "fg", _v$28, _p$.a));
       return _p$;
     }, {
       e: undefined,
       t: undefined,
       a: undefined
     });
-    return _el$107;
+    return _el$108;
   })();
 }
 var plugin = {
@@ -1861,27 +1889,27 @@ var plugin = {
       slots: {
         sidebar_title(_ctx, props) {
           return (() => {
-            var _el$116 = _$createElement("box"), _el$117 = _$createElement("text"), _el$118 = _$createElement("b");
-            _$insertNode(_el$116, _el$117);
-            _$setProp(_el$116, "gap", 1);
-            _$setProp(_el$116, "paddingBottom", 1);
+            var _el$117 = _$createElement("box"), _el$118 = _$createElement("text"), _el$119 = _$createElement("b");
             _$insertNode(_el$117, _el$118);
-            _$setProp(_el$117, "wrapMode", "word");
-            _$insert(_el$118, () => props.title);
-            _$insert(_el$116, _$createComponent(Show, {
+            _$setProp(_el$117, "gap", 1);
+            _$setProp(_el$117, "paddingBottom", 1);
+            _$insertNode(_el$118, _el$119);
+            _$setProp(_el$118, "wrapMode", "word");
+            _$insert(_el$119, () => props.title);
+            _$insert(_el$117, _$createComponent(Show, {
               get when() {
                 return props.share_url;
               },
               get children() {
-                var _el$119 = _$createElement("text");
-                _$setProp(_el$119, "wrapMode", "char");
-                _$insert(_el$119, () => props.share_url);
-                _$effect((_$p) => _$setProp(_el$119, "fg", api.theme.current.textMuted, _$p));
-                return _el$119;
+                var _el$120 = _$createElement("text");
+                _$setProp(_el$120, "wrapMode", "char");
+                _$insert(_el$120, () => props.share_url);
+                _$effect((_$p) => _$setProp(_el$120, "fg", api.theme.current.textMuted, _$p));
+                return _el$120;
               }
             }), null);
-            _$effect((_$p) => _$setProp(_el$117, "fg", api.theme.current.text, _$p));
-            return _el$116;
+            _$effect((_$p) => _$setProp(_el$118, "fg", api.theme.current.text, _$p));
+            return _el$117;
           })();
         },
         sidebar_content(_ctx, props) {
@@ -1899,9 +1927,9 @@ var plugin = {
         },
         app_bottom() {
           return (() => {
-            var _el$120 = _$createElement("box");
-            _$setProp(_el$120, "flexShrink", 0);
-            _$insert(_el$120, _$createComponent(Show, {
+            var _el$121 = _$createElement("box");
+            _$setProp(_el$121, "flexShrink", 0);
+            _$insert(_el$121, _$createComponent(Show, {
               get when() {
                 return _$memo(() => !!sessionID())() && !sidebarVisible();
               },
@@ -1922,7 +1950,7 @@ var plugin = {
                 });
               }
             }));
-            return _el$120;
+            return _el$121;
           })();
         }
       }
@@ -1930,21 +1958,305 @@ var plugin = {
   }
 };
 var tui_default = plugin;
+
+// src/tui-v2.tsx
+import { createComponent as _$createComponent2 } from "@opentui/solid";
+
+// src/tui-v2-adapter.ts
+var EMPTY = [];
+function flattenTheme(theme) {
+  const base = theme?.text?.base;
+  const pick = (...values) => values.find((value) => value != null) ?? base;
+  return {
+    primary: pick(theme?.text?.action?.primary?.selected, theme?.text?.action?.primary?.base, theme?.text?.feedback?.info?.base),
+    secondary: pick(theme?.text?.action?.secondary?.base, theme?.text?.muted),
+    accent: pick(theme?.text?.feedback?.info?.base, theme?.hue?.accent?.["500"], theme?.text?.action?.primary?.selected),
+    error: pick(theme?.text?.feedback?.error?.base),
+    warning: pick(theme?.text?.feedback?.warning?.base),
+    success: pick(theme?.text?.feedback?.success?.base),
+    info: pick(theme?.text?.feedback?.info?.base),
+    text: pick(theme?.text?.base),
+    textMuted: pick(theme?.text?.muted, theme?.text?.faint),
+    selectedListItemText: pick(theme?.text?.selection, theme?.text?.base),
+    background: pick(theme?.background?.base),
+    backgroundPanel: pick(theme?.background?.raised?.base, theme?.background?.base),
+    backgroundElement: pick(theme?.background?.raised?.high, theme?.background?.raised?.base, theme?.background?.base),
+    backgroundMenu: pick(theme?.background?.raised?.max, theme?.background?.raised?.high, theme?.background?.base),
+    border: pick(theme?.border?.base),
+    borderActive: pick(theme?.border?.base),
+    borderSubtle: pick(theme?.border?.base)
+  };
+}
+function adaptTool(content) {
+  const raw = content?.state ?? {};
+  const status = raw.status === "streaming" ? "pending" : raw.status ?? "pending";
+  const input = raw.input && typeof raw.input === "object" ? raw.input : {};
+  const time = content?.time ?? {};
+  return {
+    type: "tool",
+    tool: String(content?.name ?? ""),
+    callID: String(content?.id ?? ""),
+    state: {
+      status,
+      input,
+      metadata: raw.metadata ?? {},
+      content: raw.content,
+      error: raw.error,
+      time: {
+        start: Number.isFinite(time.created) ? time.created : Date.now(),
+        end: Number.isFinite(time.completed) ? time.completed : status === "completed" || status === "error" ? Number.isFinite(time.ran) ? time.ran : Date.now() : undefined
+      }
+    }
+  };
+}
+function adaptMessage(message) {
+  const type = message?.type;
+  if (type === "assistant") {
+    const model = message.model ?? {};
+    const content = Array.isArray(message.content) ? message.content : [];
+    return {
+      info: {
+        id: String(message.id ?? ""),
+        role: "assistant",
+        modelID: model.id,
+        providerID: model.providerID,
+        tokens: message.tokens,
+        cost: typeof message.cost === "number" ? message.cost : 0,
+        agent: typeof message.agent === "string" ? message.agent : undefined
+      },
+      parts: content.filter((part) => part?.type === "tool").map(adaptTool)
+    };
+  }
+  const role = type === "user" ? "user" : type ?? "system";
+  return { info: { id: String(message?.id ?? ""), role, content: message?.text }, parts: [] };
+}
+function createV2Api(context) {
+  const data = context.data;
+  const models = data.location.model.list() ?? [];
+  const providers = new Map;
+  for (const model of models) {
+    const id = String(model?.providerID ?? "");
+    if (!id)
+      continue;
+    if (!providers.has(id))
+      providers.set(id, { id, models: {} });
+    providers.get(id).models[String(model.modelID ?? model.id ?? "")] = model;
+  }
+  const mcpServers = data.location.mcp.server.list() ?? [];
+  const mcp = mcpServers.map((server) => ({
+    name: String(server?.name ?? ""),
+    status: typeof server?.status === "string" ? server.status : server?.status?.type
+  }));
+  const partsByMessage = new Map;
+  const toV1Messages = (sessionID) => {
+    const list = data.session.message.list(sessionID) ?? [];
+    return list.map((message) => {
+      const adapted = adaptMessage(message);
+      partsByMessage.set(adapted.info.id, adapted.parts);
+      return adapted.info;
+    });
+  };
+  const kv = new Map;
+  const disposers = [];
+  const directory = context.location?.directory ?? data.location.default()?.directory ?? process.cwd();
+  const api = {
+    theme: {
+      get current() {
+        return flattenTheme(context.theme);
+      }
+    },
+    kv: {
+      get: (key, fallback) => kv.has(key) ? kv.get(key) : fallback,
+      set: (key, value) => {
+        kv.set(key, value);
+      }
+    },
+    plugins: { list: () => EMPTY },
+    lifecycle: {
+      onDispose: (fn) => {
+        disposers.push(fn);
+      }
+    },
+    event: {
+      on: (type, handler) => {
+        try {
+          return context.data.on(type, (event) => {
+            const part = event?.properties?.part ?? event?.part;
+            if (part)
+              handler({ properties: { part: adaptPartEvent(part) } });
+            else
+              handler(event);
+          });
+        } catch {
+          return () => {};
+        }
+      }
+    },
+    ui: {
+      toast: (options) => {
+        try {
+          context.ui.toast.show(options);
+        } catch {}
+      },
+      dialog: {
+        replace: (render) => {
+          try {
+            context.ui.dialog.show(render);
+          } catch {}
+        },
+        clear: () => {
+          try {
+            context.ui.dialog.clear();
+          } catch {}
+        }
+      },
+      Dialog: (props) => props.children
+    },
+    command: {
+      register: (factory) => {
+        try {
+          context.keymap.layer(() => {
+            const commands = factory();
+            return {
+              commands: commands.map((command) => ({
+                id: command.value,
+                title: command.title,
+                group: command.category,
+                slash: command.slash,
+                run: () => command.onSelect?.({ clear: () => context.ui.dialog.clear() })
+              }))
+            };
+          });
+        } catch {}
+        return () => {};
+      }
+    },
+    slots: { register: () => () => {} },
+    route: {
+      current: () => {
+        const route = context.ui.router.current();
+        return {
+          name: route?.type ?? "home",
+          params: route?.type === "session" ? { sessionID: route.sessionID } : {}
+        };
+      },
+      navigate: (name, params) => {
+        if (name === "session" && params?.sessionID) {
+          context.ui.router.navigate({ type: "session", sessionID: params.sessionID });
+        }
+      }
+    },
+    state: {
+      path: { directory },
+      mcp: () => mcp,
+      provider: Array.from(providers.values()),
+      part: (messageID) => partsByMessage.get(messageID) ?? [],
+      get session() {
+        return {
+          messages: toV1Messages,
+          get: (sessionID) => data.session.get(sessionID),
+          status: (sessionID) => {
+            const status = data.session.status(sessionID);
+            return { type: status === "running" ? "busy" : "idle" };
+          },
+          permission: (sessionID) => data.session.permission.list(sessionID) ?? [],
+          question: (sessionID) => data.session.form.list(sessionID) ?? [],
+          todo: (_sessionID) => EMPTY,
+          diff: (_sessionID) => EMPTY
+        };
+      },
+      get vcs() {
+        try {
+          const info = data.location.vcs.info();
+          if (!info)
+            return;
+          const branch = info.branch;
+          return {
+            ...info,
+            branch: typeof branch === "string" ? branch : typeof branch === "object" && branch ? branch.current ?? branch.default : undefined
+          };
+        } catch {
+          return;
+        }
+      }
+    },
+    client: {
+      session: {
+        get: (params) => Promise.resolve({ data: data.session.get(params.sessionID) }),
+        messages: (params) => {
+          const list = data.session.message.list(params.sessionID) ?? [];
+          const entries = list.map((message) => adaptMessage(message));
+          return Promise.resolve({ data: entries.slice(-(params.limit ?? entries.length)) });
+        },
+        todo: () => Promise.resolve({ data: EMPTY })
+      }
+    },
+    dispose: () => {
+      for (const fn of disposers.splice(0)) {
+        try {
+          fn();
+        } catch {}
+      }
+    }
+  };
+  return api;
+}
+function adaptPartEvent(part) {
+  if (part?.type === "tool" || part?.name)
+    return adaptTool(part);
+  return part;
+}
+
+// src/tui-v2.tsx
+var plugin2 = {
+  id: "opencode-asynchronous-agent.tui",
+  setup: async (context) => {
+    const api = createV2Api(context);
+    subagentToasts(api);
+    const offSidebar = context.ui.slot({
+      append: "sidebar.content",
+      render: (input) => {
+        if (!input?.sessionID)
+          return null;
+        return _$createComponent2(Overview, {
+          api,
+          get id() {
+            return input.sessionID;
+          }
+        });
+      }
+    });
+    const offFooter = context.ui.slot({
+      append: "prompt.footer.status",
+      render: (input) => {
+        if (!input?.sessionID)
+          return null;
+        return _$createComponent2(ResponsiveDock, {
+          api,
+          get id() {
+            return input.sessionID;
+          },
+          sidebarVisible: false,
+          compact: true
+        });
+      }
+    });
+    return () => {
+      offSidebar();
+      offFooter();
+      api.dispose();
+    };
+  }
+};
+var tui_v2_default = plugin2;
+
+// src/tui-entry.ts
+var plugin3 = {
+  id: tui_default.id,
+  tui: tui_default.tui,
+  setup: tui_v2_default.setup
+};
+var tui_entry_default = plugin3;
 export {
-  AsyncIdentity,
-  Creature,
-  CreatureCard,
-  InfoCard,
-  ObservedWait,
-  Overview,
-  ProgressBars,
-  ResponsiveDock,
-  SidebarPresence,
-  SubagentCard,
-  WorkspaceCard,
-  abbreviateAgentName,
-  clockLabel,
-  tui_default as default,
-  retainActivity,
-  waitingReason
+  tui_entry_default as default
 };

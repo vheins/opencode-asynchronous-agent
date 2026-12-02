@@ -413,7 +413,7 @@ function asyncIdentity(api: TuiPluginApi, id: string) {
 }
 
 /** Registers the done/error toast for background subagents, gated by env. */
-function subagentToasts(api: TuiPluginApi) {
+export function subagentToasts(api: TuiPluginApi) {
   const raw = String(process.env.OPENCODE_SUBAGENT_NOTIFY ?? "1").trim().toLowerCase()
   if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return
   if (!api?.ui?.toast) return
@@ -787,16 +787,20 @@ export function SidebarPresence(props: { visible: (value: boolean) => void; chil
   return props.children
 }
 
-export function ResponsiveDock(props: { api: TuiPluginApi; id: string; sidebarVisible: boolean }) {
+export function ResponsiveDock(props: { api: TuiPluginApi; id: string; sidebarVisible: boolean; compact?: boolean }) {
   const size = useTerminalDimensions()
   const activity = createMemo(() => sidebarActivity(props.api, props.id))
   const identity = createMemo(() => asyncIdentity(props.api, props.id))
   const theme = () => props.api.theme.current
   const now = createClock()
   useDbSizePoll()
-  // Single physical line: the dock absorbs the old StatusBar content (MCP/plugin)
-  // so app_bottom renders exactly one line at any width.
-  const width = () => Math.max(1, (size().width || 80) - 2)
+  // Single physical line. In `compact` mode (V2 `prompt.footer.status`), the host
+  // shares this row with its own right-aligned cwd/branch label, so we drop the
+  // branch + clock segments (the host already shows them) and reserve room for
+  // that native label to avoid truncating our segments mid-token.
+  const NATIVE_RESERVE = 30
+  const width = () =>
+    Math.max(1, (size().width || 80) - 2 - (props.compact ? NATIVE_RESERVE : 0))
   const segments = (): StatusSegment[] => {
     const list: StatusSegment[] = [
       { text: `Asynchronous Agent · v${__PLUGIN_VERSION__}`, tone: "primary", priority: 0 },
@@ -811,8 +815,10 @@ export function ResponsiveDock(props: { api: TuiPluginApi; id: string; sidebarVi
       if (target) list.push({ text: ` · ${basename(target)}`, tone: "muted", priority: 3 })
     }
     list.push({ text: " | /studio-panel · detail", tone: "accent", priority: 4 })
-    list.push({ text: ` | ${props.api.state.vcs?.branch ?? "local"}`, tone: "muted", priority: 5 })
-    list.push({ text: ` | ${clockLabel(now())}`, tone: "muted", priority: 6 })
+    if (!props.compact) {
+      list.push({ text: ` | ${props.api.state.vcs?.branch ?? "local"}`, tone: "muted", priority: 5 })
+      list.push({ text: ` | ${clockLabel(now())}`, tone: "muted", priority: 6 })
+    }
     return fitStatus(list, width())
   }
   const open = () => props.api.ui.dialog.replace(() => <props.api.ui.Dialog onClose={() => props.api.ui.dialog.clear()}>
@@ -828,15 +834,30 @@ export function ResponsiveDock(props: { api: TuiPluginApi; id: string; sidebarVi
     onSelect: () => open(),
   }])
   if (unregister) onCleanup(unregister)
+  const content = () => (
+    <text wrapMode="none" truncate>
+      <For each={segments()}>{(segment, index) => <span style={{ fg: segment.tone === "primary" ? theme().primary : segment.tone === "accent" ? theme().primary : theme().textMuted }}>{segment.tone === "primary" && index() === 0 ? <b>{segment.text}</b> : segment.text}</span>}</For>
+    </text>
+  )
   return <Show when={!props.sidebarVisible}>
-    <box
-      backgroundColor={theme().backgroundPanel}
-      width="100%" flexShrink={0} paddingLeft={1} paddingRight={1}
-      onMouseDown={(event) => { if (event.button === 0) { event.stopPropagation(); open() } }}>
-      <text wrapMode="none" truncate>
-        <For each={segments()}>{(segment, index) => <span style={{ fg: segment.tone === "primary" ? theme().primary : segment.tone === "accent" ? theme().primary : theme().textMuted }}>{segment.tone === "primary" && index() === 0 ? <b>{segment.text}</b> : segment.text}</span>}</For>
-      </text>
-    </box>
+    <Show
+      when={!props.compact}
+      fallback={
+        // V2 shares the footer row with the host's own cwd label: render an
+        // inline, content-sized line instead of a full-width background band,
+        // so we never overlap the native label (that overlap caused the
+        // mid-token truncation and the ragged "not aligned" look).
+        <box flexShrink={0} onMouseDown={(event) => { if (event.button === 0) { event.stopPropagation(); open() } }}>
+          {content()}
+        </box>
+      }>
+      <box
+        backgroundColor={theme().backgroundPanel}
+        width="100%" flexShrink={0} paddingLeft={1} paddingRight={1}
+        onMouseDown={(event) => { if (event.button === 0) { event.stopPropagation(); open() } }}>
+        {content()}
+      </box>
+    </Show>
   </Show>
 }
 

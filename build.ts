@@ -4,7 +4,7 @@ import solid from "@opentui/solid/bun-plugin"
 const pkg = (await Bun.file(new URL("./package.json", import.meta.url)).json()) as { version: string }
 
 const result = await Bun.build({
-  entrypoints: ["./src/tui.tsx"],
+  entrypoints: ["./src/tui-entry.ts"],
   outdir: "./dist",
   target: "bun",
   format: "esm",
@@ -13,4 +13,8 @@ const result = await Bun.build({
   plugins: [solid],
 })
 if (!result.success) throw new AggregateError(result.logs, "TUI build failed")
+// Keep the published entry name stable (`dist/tui.js`); the combined bundle
+// exposes both V1 (`tui`) and V2 (`setup`) host shapes.
+await Bun.write("./dist/tui.js", Bun.file("./dist/tui-entry.js"))
+await Bun.file("./dist/tui-entry.js").delete()
 console.log("Built opencode-asynchronous-agent TUI")
