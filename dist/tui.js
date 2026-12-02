@@ -111,9 +111,19 @@ function sessionMetrics(api, id) {
   const latest = [...messages].reverse().find((message) => message.role === "assistant");
   const model = latest?.role === "assistant" ? latest.modelID : undefined;
   const provider = latest?.role === "assistant" ? latest.providerID : undefined;
-  const reported = [...messages].reverse().find((message) => message.role === "assistant" && message.modelID === model && message.providerID === provider && [message.tokens.input, message.tokens.output, message.tokens.reasoning, message.tokens.cache.read, message.tokens.cache.write].some((value) => Number.isFinite(value) && value > 0));
-  const tokens = reported?.role === "assistant" ? reported.tokens : undefined;
-  const used = tokens ? [tokens.input, tokens.output, tokens.reasoning, tokens.cache.read, tokens.cache.write].reduce((sum, value) => sum + (Number.isFinite(value) && value > 0 ? value : 0), 0) : undefined;
+  const usage = (message) => {
+    if (message.role !== "assistant")
+      return;
+    const tokens = message.tokens;
+    if (!tokens)
+      return;
+    const cache = tokens.cache;
+    const values2 = [tokens.input, tokens.output, tokens.reasoning, cache?.read, cache?.write];
+    return values2.some((value) => Number.isFinite(value) && value > 0) ? values2 : undefined;
+  };
+  const reported = [...messages].reverse().find((message) => message.role === "assistant" && message.modelID === model && message.providerID === provider && usage(message) !== undefined);
+  const values = reported ? usage(reported) : undefined;
+  const used = values ? values.reduce((sum, value) => sum + (Number.isFinite(value) && value > 0 ? value : 0), 0) : undefined;
   const limit = api.state.provider.find((item) => item.id === provider)?.models[model ?? ""]?.limit.context;
   return {
     model: model ?? "Waiting for response",
@@ -162,7 +172,25 @@ function sidebarActivity(api, id) {
       progress,
       target: activityDetail(tool).target
     }];
-  }).filter((agent, index, list) => list.findIndex((item) => item.key === agent.key) === index).sort((a, b) => Number(b.active) - Number(a.active));
+  }).filter((agent, index, list) => list.findIndex((item) => item.key === agent.key) === index);
+  const liveChildren = api.state.session.children?.(id) ?? [];
+  for (const child of liveChildren) {
+    if (child.status !== "running")
+      continue;
+    if (agents.some((agent) => agent.key === child.id))
+      continue;
+    agents.push({
+      key: child.id,
+      id: child.id,
+      name: child.agent ?? "subagent",
+      label: "Working",
+      status: "running",
+      active: true,
+      progress: { completed: 0, inProgress: 0, total: 0 },
+      target: child.title ?? ""
+    });
+  }
+  agents.sort((a, b) => Number(b.active) - Number(a.active));
   const todos = api.state.session.todo(id);
   return {
     mcp,
@@ -1987,11 +2015,30 @@ function flattenTheme(theme) {
     borderSubtle: pick(theme?.border?.base)
   };
 }
+function adaptTokens(tokens) {
+  if (!tokens || typeof tokens !== "object")
+    return;
+  const num = (value) => Number.isFinite(value) && value > 0 ? value : 0;
+  const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {};
+  const normalized = {
+    input: num(tokens.input),
+    output: num(tokens.output),
+    reasoning: num(tokens.reasoning),
+    cache: { read: num(cache.read), write: num(cache.write) }
+  };
+  const hasUsage = [normalized.input, normalized.output, normalized.reasoning, normalized.cache.read, normalized.cache.write].some((value) => value > 0);
+  return hasUsage ? normalized : undefined;
+}
 function adaptTool(content) {
   const raw = content?.state ?? {};
   const status = raw.status === "streaming" ? "pending" : raw.status ?? "pending";
   const input = raw.input && typeof raw.input === "object" ? raw.input : {};
   const time = content?.time ?? {};
+  const metadata = raw.metadata && typeof raw.metadata === "object" ? raw.metadata : {};
+  const structured = raw.structured && typeof raw.structured === "object" ? raw.structured : undefined;
+  const result = raw.result && typeof raw.result === "object" ? raw.result : undefined;
+  const childID = [metadata.sessionID, metadata.sessionId, structured?.sessionID, structured?.sessionId, result?.sessionID, result?.sessionId].find((value) => typeof value === "string" && value);
+  const liftedMetadata = typeof childID === "string" && typeof metadata.sessionId !== "string" ? { ...metadata, sessionId: childID } : metadata;
   return {
     type: "tool",
     tool: String(content?.name ?? ""),
@@ -1999,7 +2046,7 @@ function adaptTool(content) {
     state: {
       status,
       input,
-      metadata: raw.metadata ?? {},
+      metadata: liftedMetadata,
       content: raw.content,
       error: raw.error,
       time: {
@@ -2020,7 +2067,7 @@ function adaptMessage(message) {
         role: "assistant",
         modelID: model.id,
         providerID: model.providerID,
-        tokens: message.tokens,
+        tokens: adaptTokens(message.tokens),
         cost: typeof message.cost === "number" ? message.cost : 0,
         agent: typeof message.agent === "string" ? message.agent : undefined
       },
@@ -2055,6 +2102,41 @@ function createV2Api(context) {
       partsByMessage.set(adapted.info.id, adapted.parts);
       return adapted.info;
     });
+  };
+  const childSessions = (sessionID) => {
+    let list = [];
+    try {
+      list = data.session.list() ?? [];
+    } catch {
+      return [];
+    }
+    const byParent = new Map;
+    for (const session of list) {
+      const parent = typeof session?.parentID === "string" ? session.parentID : undefined;
+      if (!parent)
+        continue;
+      if (!byParent.has(parent))
+        byParent.set(parent, []);
+      byParent.get(parent).push(session);
+    }
+    const out = [];
+    const seen = new Set([sessionID]);
+    const queue = [...byParent.get(sessionID) ?? []];
+    while (queue.length) {
+      const session = queue.shift();
+      const id = typeof session?.id === "string" ? session.id : undefined;
+      if (!id || seen.has(id))
+        continue;
+      seen.add(id);
+      out.push({
+        id,
+        agent: typeof session?.agent === "string" ? session.agent : undefined,
+        title: typeof session?.title === "string" ? session.title : undefined,
+        status: data.session.status(id) === "running" ? "running" : "idle"
+      });
+      queue.push(...byParent.get(id) ?? []);
+    }
+    return out;
   };
   const kv = new Map;
   const disposers = [];
@@ -2157,8 +2239,10 @@ function createV2Api(context) {
           get: (sessionID) => data.session.get(sessionID),
           status: (sessionID) => {
             const status = data.session.status(sessionID);
-            return { type: status === "running" ? "busy" : "idle" };
+            const value = typeof status === "string" ? status : status?.type;
+            return { type: value === "running" ? "busy" : "idle" };
           },
+          children: (sessionID) => childSessions(sessionID),
           permission: (sessionID) => data.session.permission.list(sessionID) ?? [],
           question: (sessionID) => data.session.form.list(sessionID) ?? [],
           todo: (_sessionID) => EMPTY,
