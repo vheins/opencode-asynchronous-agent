@@ -19,14 +19,30 @@ export function activityDetail(tool: ToolPart) {
   return { action, target, status: background ? "Launched" : status, result }
 }
 
+/** V2-only store capability: enumerate child sessions without a launcher tool part. */
+type ChildSessionSource = {
+  children?: (sessionID: string) => Array<{ id: string; agent?: string; title?: string; status?: "running" | "idle" }>
+}
+
 export function sessionMetrics(api: TuiPluginApi, id: string) {
   const messages = api.state.session.messages(id)
   const latest = [...messages].reverse().find((message) => message.role === "assistant")
   const model = latest?.role === "assistant" ? latest.modelID : undefined
   const provider = latest?.role === "assistant" ? latest.providerID : undefined
-  const reported = [...messages].reverse().find((message) => message.role === "assistant" && message.modelID === model && message.providerID === provider && [message.tokens.input, message.tokens.output, message.tokens.reasoning, message.tokens.cache.read, message.tokens.cache.write].some((value) => Number.isFinite(value) && value > 0))
-  const tokens = reported?.role === "assistant" ? reported.tokens : undefined
-  const used = tokens ? [tokens.input, tokens.output, tokens.reasoning, tokens.cache.read, tokens.cache.write].reduce((sum, value) => sum + (Number.isFinite(value) && value > 0 ? value : 0), 0) : undefined
+  // V2 assistant messages may omit `tokens` entirely, so every dereference is
+  // guarded: an absent or partial report yields no usage (undefined), never a
+  // throw and never a fabricated zero.
+  const usage = (message: typeof messages[number]) => {
+    if (message.role !== "assistant") return undefined
+    const tokens = message.tokens
+    if (!tokens) return undefined
+    const cache = tokens.cache
+    const values = [tokens.input, tokens.output, tokens.reasoning, cache?.read, cache?.write]
+    return values.some((value) => Number.isFinite(value) && (value as number) > 0) ? values : undefined
+  }
+  const reported = [...messages].reverse().find((message) => message.role === "assistant" && message.modelID === model && message.providerID === provider && usage(message) !== undefined)
+  const values = reported ? usage(reported) : undefined
+  const used = values ? values.reduce((sum, value) => sum + (Number.isFinite(value) && (value as number) > 0 ? (value as number) : 0), 0) : undefined
   const limit = api.state.provider.find((item) => item.id === provider)?.models[model ?? ""]?.limit.context
   return {
     model: model ?? "Waiting for response",
@@ -104,9 +120,28 @@ export function sidebarActivity(api: TuiPluginApi, id: string) {
       target: activityDetail(tool).target,
     }]
   }).filter((agent, index, list) => list.findIndex((item) => item.key === agent.key) === index)
-    // Running agents take priority in the sidebar: keep them above finished
-    // ones, preserving the original order within each group.
-    .sort((a, b) => Number(b.active) - Number(a.active))
+  // Live children reported by the store itself (V2 only): a running child may
+  // have no launcher tool part in this transcript (resumed or interrupted
+  // runs), so the `parentID` tree is the fallback enumeration. The capability
+  // is optional; V1 providers simply do not implement it.
+  const liveChildren = (api.state.session as TuiPluginApi["state"]["session"] & ChildSessionSource).children?.(id) ?? []
+  for (const child of liveChildren) {
+    if (child.status !== "running") continue
+    if (agents.some((agent) => agent.key === child.id)) continue
+    agents.push({
+      key: child.id,
+      id: child.id,
+      name: child.agent ?? "subagent",
+      label: "Working",
+      status: "running",
+      active: true,
+      progress: { completed: 0, inProgress: 0, total: 0 },
+      target: child.title ?? "",
+    })
+  }
+  // Running agents take priority in the sidebar: keep them above finished
+  // ones, preserving the original order within each group.
+  agents.sort((a, b) => Number(b.active) - Number(a.active))
   const todos = api.state.session.todo(id)
   return {
     mcp,

@@ -60,12 +60,46 @@ function flattenTheme(theme: any): any {
   }
 }
 
+/**
+ * Normalize optional V2 assistant tokens into the V1 token shape.
+ *
+ * V2 `SessionMessageAssistant.tokens` is optional and may be partially
+ * populated; a missing or all-zero report stays `undefined` so consumers show
+ * honest "no usage yet" instead of fabricated zeros.
+ */
+function adaptTokens(tokens: any) {
+  if (!tokens || typeof tokens !== "object") return undefined
+  const num = (value: any) => (Number.isFinite(value) && value > 0 ? value : 0)
+  const cache = tokens.cache && typeof tokens.cache === "object" ? tokens.cache : {}
+  const normalized = {
+    input: num(tokens.input),
+    output: num(tokens.output),
+    reasoning: num(tokens.reasoning),
+    cache: { read: num(cache.read), write: num(cache.write) },
+  }
+  const hasUsage = [normalized.input, normalized.output, normalized.reasoning, normalized.cache.read, normalized.cache.write]
+    .some((value) => value > 0)
+  return hasUsage ? normalized : undefined
+}
+
 /** V1 tool-part state from a V2 assistant message's inline tool content. */
 function adaptTool(content: any) {
   const raw = content?.state ?? {}
   const status = raw.status === "streaming" ? "pending" : raw.status ?? "pending"
   const input = raw.input && typeof raw.input === "object" ? raw.input : {}
   const time = content?.time ?? {}
+  // V2 subagent/task tools carry the child session id under `sessionID`
+  // (native compat helper reads `sessionID ?? sessionId`), while V1 consumers
+  // key off `metadata.sessionId`. Lift every variant into `sessionId` without
+  // dropping the original fields.
+  const metadata = raw.metadata && typeof raw.metadata === "object" ? raw.metadata : {}
+  const structured = raw.structured && typeof raw.structured === "object" ? raw.structured : undefined
+  const result = raw.result && typeof raw.result === "object" ? raw.result : undefined
+  const childID = [metadata.sessionID, metadata.sessionId, structured?.sessionID, structured?.sessionId, result?.sessionID, result?.sessionId]
+    .find((value) => typeof value === "string" && value)
+  const liftedMetadata = typeof childID === "string" && typeof metadata.sessionId !== "string"
+    ? { ...metadata, sessionId: childID }
+    : metadata
   return {
     type: "tool" as const,
     tool: String(content?.name ?? ""),
@@ -73,7 +107,7 @@ function adaptTool(content: any) {
     state: {
       status,
       input,
-      metadata: raw.metadata ?? {},
+      metadata: liftedMetadata,
       content: raw.content,
       error: raw.error,
       time: {
@@ -102,7 +136,7 @@ function adaptMessage(message: any) {
         role: "assistant" as const,
         modelID: model.id,
         providerID: model.providerID,
-        tokens: message.tokens,
+        tokens: adaptTokens(message.tokens),
         cost: typeof message.cost === "number" ? message.cost : 0,
         agent: typeof message.agent === "string" ? message.agent : undefined,
       },
@@ -145,6 +179,43 @@ export function createV2Api(context: any) {
       partsByMessage.set(adapted.info.id, adapted.parts)
       return adapted.info
     })
+  }
+
+  // Enumerate descendant session ids by walking `parentID` links from the host
+  // store. The native Subagents panel uses this same tree walk, so it is the
+  // source of truth for live children that never produced a launcher tool part
+  // (e.g. resumed or interrupted runs).
+  const childSessions = (sessionID: string) => {
+    let list: any[] = []
+    try {
+      list = data.session.list() ?? []
+    } catch {
+      return [] as Array<{ id: string; agent?: string; title?: string; status: "running" | "idle" }>
+    }
+    const byParent = new Map<string, any[]>()
+    for (const session of list) {
+      const parent = typeof session?.parentID === "string" ? session.parentID : undefined
+      if (!parent) continue
+      if (!byParent.has(parent)) byParent.set(parent, [])
+      byParent.get(parent)!.push(session)
+    }
+    const out: Array<{ id: string; agent?: string; title?: string; status: "running" | "idle" }> = []
+    const seen = new Set<string>([sessionID])
+    const queue = [...(byParent.get(sessionID) ?? [])]
+    while (queue.length) {
+      const session = queue.shift()
+      const id = typeof session?.id === "string" ? session.id : undefined
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      out.push({
+        id,
+        agent: typeof session?.agent === "string" ? session.agent : undefined,
+        title: typeof session?.title === "string" ? session.title : undefined,
+        status: data.session.status(id) === "running" ? "running" : "idle",
+      })
+      queue.push(...(byParent.get(id) ?? []))
+    }
+    return out
   }
 
   const kv = new Map<string, any>()
@@ -258,8 +329,14 @@ export function createV2Api(context: any) {
           get: (sessionID: string) => data.session.get(sessionID),
           status: (sessionID: string) => {
             const status = data.session.status(sessionID)
-            return { type: status === "running" ? "busy" : "idle" }
+            // Defensive: the V2 status is a string, but tolerate an object
+            // shape so a future store change degrades to idle, not a throw.
+            const value = typeof status === "string" ? status : status?.type
+            return { type: value === "running" ? "busy" : "idle" }
           },
+          // Live child sessions of `sessionID`, derived from the store's
+          // `parentID` tree (the same enumeration the native panel uses).
+          children: (sessionID: string) => childSessions(sessionID),
           permission: (sessionID: string) => data.session.permission.list(sessionID) ?? [],
           question: (sessionID: string) => data.session.form.list(sessionID) ?? [],
           todo: (_sessionID: string) => EMPTY,
