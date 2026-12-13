@@ -471,6 +471,15 @@ function abbreviateAgentName(name) {
   const end = letters[letters.length - 1];
   return `${first}${middle}${end}`.slice(0, 4);
 }
+function resolveAgentName(api, agent) {
+  if (agent.name && agent.name !== "subagent")
+    return agent.name;
+  const sessionAgent = api.state.session.get(agent.id)?.agent;
+  if (sessionAgent)
+    return sessionAgent;
+  const lastAgent = [...api.state.session.messages(agent.id)].reverse().map((message) => message.role === "assistant" ? message.agent : undefined).find((name) => Boolean(name));
+  return lastAgent ?? "subagent";
+}
 function mcpPluginLabel(api) {
   const mcp = api.state.mcp();
   const plugins = api.plugins.list().filter((item) => item.source !== "internal");
@@ -950,6 +959,7 @@ function SubagentCard(props) {
     return [detail ? `${detail.toolCount} Tools` : "\u2026 Tools", elapsedLabel(started(), ended() ?? now()), detail?.used !== undefined ? `${compact(detail.used)} (${detail.percent ?? 0}%)` : undefined].filter((part) => Boolean(part)).join(" \xB7 ");
   };
   const progress = () => props.agent.progress?.total ? ` \xB7 ${props.agent.progress.completed}/${props.agent.progress.total}` : "";
+  const agentName = createMemo(() => resolveAgentName(props.api, props.agent));
   return _$createComponent(InfoCard, {
     get api() {
       return props.api;
@@ -958,7 +968,7 @@ function SubagentCard(props) {
       return `agent-${props.agent.id}`;
     },
     get title() {
-      return `${props.agent.name} \xB7 ${props.ended ? "Just ended" : props.agent.label}${progress()}`;
+      return `${agentName()} \xB7 ${props.ended ? "Just ended" : props.agent.label}${progress()}`;
     },
     onActivate: () => navigateToSession(props.api, props.agent.id),
     get summaryTitle() {
@@ -1245,9 +1255,10 @@ function CreatureCard(props) {
   createEffect(() => {
     let changed = false;
     for (const agent of activity().agents) {
-      const previous = seen.get(agent.name);
+      const name = resolveAgentName(props.api, agent);
+      const previous = seen.get(name);
       if (!previous || previous.session !== agent.id) {
-        seen.set(agent.name, {
+        seen.set(name, {
           session: agent.id
         });
         changed = true;
@@ -1260,7 +1271,7 @@ function CreatureCard(props) {
       })));
   });
   const cells = createMemo(() => {
-    const live = new Set(activity().agents.filter((agent) => agent.active).map((agent) => agent.name));
+    const live = new Set(activity().agents.filter((agent) => agent.active).map((agent) => resolveAgentName(props.api, agent)));
     return [{
       key: `main:${props.id}`,
       name: main().agent ?? "Main",

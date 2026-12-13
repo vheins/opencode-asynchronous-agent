@@ -83,6 +83,23 @@ export function abbreviateAgentName(name: string): string {
 }
 
 /**
+ * Real agent/owner name for a sidebar row or creature. The launcher tool usually
+ * carries it (`subagent_type`), but this plugin's own `subagent` calls can omit
+ * it, so fall back to the child session's agent and then its latest assistant
+ * message. Returns the generic "subagent" only when no source names the agent.
+ */
+export function resolveAgentName(api: TuiPluginApi, agent: { id: string; name: string }): string {
+  if (agent.name && agent.name !== "subagent") return agent.name
+  const sessionAgent = api.state.session.get(agent.id)?.agent
+  if (sessionAgent) return sessionAgent
+  const lastAgent = [...api.state.session.messages(agent.id)]
+    .reverse()
+    .map((message) => message.role === "assistant" ? message.agent : undefined)
+    .find((name) => Boolean(name))
+  return lastAgent ?? "subagent"
+}
+
+/**
  * "{connected}/{total} MCP | {active}/{total} plugin" summary, or `undefined`
  * when there is no server and no plugin to report (0/0), so the caller hides the
  * segment instead of printing a zero-value label.
@@ -592,7 +609,8 @@ export function SubagentCard(props: { api: TuiPluginApi; agent: ReturnType<typeo
     ].filter((part): part is string => Boolean(part)).join(" · ")
   }
   const progress = () => props.agent.progress?.total ? ` · ${props.agent.progress.completed}/${props.agent.progress.total}` : ""
-  return <InfoCard api={props.api} name={`agent-${props.agent.id}`} title={`${props.agent.name} · ${props.ended ? "Just ended" : props.agent.label}${progress()}`} onActivate={() => navigateToSession(props.api, props.agent.id)} summaryTitle={summaryTitle()} summary={summary()}>
+  const agentName = createMemo(() => resolveAgentName(props.api, props.agent))
+  return <InfoCard api={props.api} name={`agent-${props.agent.id}`} title={`${agentName()} · ${props.ended ? "Just ended" : props.agent.label}${progress()}`} onActivate={() => navigateToSession(props.api, props.agent.id)} summaryTitle={summaryTitle()} summary={summary()}>
     <Show when={props.agent.target}><text fg={theme().text} wrapMode="word">{props.agent.target}</text></Show>
     <Show when={error()}><text fg={theme().warning}>{error()}</text></Show>
     <Show when={data()}>{(detail) => <box gap={1}>
@@ -672,25 +690,27 @@ export function CreatureCard(props: { api: TuiPluginApi; id: string }) {
   const activity = createMemo(() => sidebarActivity(props.api, props.id))
   const main = createMemo(() => sessionMetrics(props.api, props.id))
   const mainWorking = () => activity().status?.type === "busy" || activity().status?.type === "retry"
-  // Accumulate every unique agent ever seen this session, keyed by the agent NAME
-  // (subagent_type) so re-invocations of the same agent collapse into one creature;
-  // a later invocation updates the stored session in place. Ended agents stay until
-  // the card unmounts (i.e. the main session ends), so no unique agent is dropped.
+  // Accumulate every unique agent ever seen this session, keyed by the real agent
+  // NAME (owner, e.g. explore/frontend) so re-invocations of the same agent
+  // collapse into one creature; a later invocation updates the stored session in
+  // place. Ended agents stay until the card unmounts (i.e. the main session ends),
+  // so no unique agent is dropped.
   const seen = new Map<string, { session: string }>()
   const [agents, setAgents] = createSignal<SeenAgent[]>([])
   createEffect(() => {
     let changed = false
     for (const agent of activity().agents) {
-      const previous = seen.get(agent.name)
+      const name = resolveAgentName(props.api, agent)
+      const previous = seen.get(name)
       if (!previous || previous.session !== agent.id) {
-        seen.set(agent.name, { session: agent.id })
+        seen.set(name, { session: agent.id })
         changed = true
       }
     }
     if (changed) setAgents([...seen].map(([name, value]) => ({ name, session: value.session })))
   })
   const cells = createMemo<CreatureCell[]>(() => {
-    const live = new Set(activity().agents.filter((agent) => agent.active).map((agent) => agent.name))
+    const live = new Set(activity().agents.filter((agent) => agent.active).map((agent) => resolveAgentName(props.api, agent)))
     return [
       { key: `main:${props.id}`, name: main().agent ?? "Main", count: main().count, working: mainWorking() },
       ...agents().map((agent) => ({ key: `agent:${agent.name}`, name: agent.name, count: sessionMetrics(props.api, agent.session).count, working: live.has(agent.name) })),

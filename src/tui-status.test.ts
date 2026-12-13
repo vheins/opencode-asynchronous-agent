@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { buildStatusSegments, mcpPluginLabel, type StatusCounts } from "./tui"
+import { buildStatusSegments, mcpPluginLabel, resolveAgentName, type StatusCounts } from "./tui"
 
 const idleCounts: StatusCounts = { running: 0, done: 0, error: 0, unknown: 0, total: 0 }
 
@@ -53,4 +53,33 @@ test("mcpPluginLabel returns undefined only when there is no server and no plugi
   expect(mcpPluginLabel(api([], []))).toBeUndefined()
   expect(mcpPluginLabel(api([{ status: "connected" }], []))).toBe("1/1 MCP | 0/0 plugin")
   expect(mcpPluginLabel(api([], [{ source: "npm", active: true }]))).toBe("0/0 MCP | 1/1 plugin")
+})
+
+type AgentSession = {
+  get: (id: string) => { agent?: string } | undefined
+  messages: (id: string) => Array<{ role: string; agent?: string }>
+}
+
+function agentApi(session: AgentSession): Parameters<typeof resolveAgentName>[0] {
+  return { state: { session } } as unknown as Parameters<typeof resolveAgentName>[0]
+}
+
+test("resolveAgentName renders the real owner name for a child whose row name is generic", () => {
+  const api = agentApi({ get: () => ({ agent: "explore" }), messages: () => [] })
+  expect(resolveAgentName(api, { id: "ses_child", name: "subagent" })).toBe("explore")
+})
+
+test("resolveAgentName keeps a concrete row name as-is", () => {
+  const api = agentApi({ get: () => ({ agent: "backend" }), messages: () => [] })
+  expect(resolveAgentName(api, { id: "ses_child", name: "frontend" })).toBe("frontend")
+})
+
+test("resolveAgentName falls back to the latest assistant message agent", () => {
+  const api = agentApi({ get: () => undefined, messages: () => [{ role: "user" }, { role: "assistant", agent: "backend" }] })
+  expect(resolveAgentName(api, { id: "ses_child", name: "subagent" })).toBe("backend")
+})
+
+test("resolveAgentName falls back to 'subagent' only when no source names the agent", () => {
+  const api = agentApi({ get: () => undefined, messages: () => [{ role: "user" }] })
+  expect(resolveAgentName(api, { id: "tool_call", name: "subagent" })).toBe("subagent")
 })
