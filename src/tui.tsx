@@ -7,9 +7,6 @@ import { activityDetail, agentStatusCounts, mainTodoProgress, progressLabel, pro
 import { elapsedLabel, fetchSubagent } from "./subagent"
 import { inspectWorkspace } from "./workspace"
 
-/** Plugin's own version, injected at build time by `build.ts` (`define`). */
-declare const __PLUGIN_VERSION__: string
-
 /**
  * Keeps recently-removed items visible for a short grace period.
  * Re-seeds when the session scope changes so stale rows never leak across sessions.
@@ -85,14 +82,19 @@ export function abbreviateAgentName(name: string): string {
   return `${first}${middle}${end}`.slice(0, 4)
 }
 
-/** "{connected}/{total} MCP | {active}/{total} plugin" summary. */
-function mcpPluginLabel(api: TuiPluginApi) {
+/**
+ * "{connected}/{total} MCP | {active}/{total} plugin" summary, or `undefined`
+ * when there is no server and no plugin to report (0/0), so the caller hides the
+ * segment instead of printing a zero-value label.
+ */
+export function mcpPluginLabel(api: TuiPluginApi): string | undefined {
   const mcp = api.state.mcp()
   const plugins = api.plugins.list().filter((item) => item.source !== "internal")
+  if (mcp.length === 0 && plugins.length === 0) return undefined
   return `${mcp.filter((item) => item.status === "connected").length}/${mcp.length} MCP | ${plugins.filter((item) => item.active).length}/${plugins.length} plugin`
 }
 
-type StatusSegment = { text: string; tone: "primary" | "muted" | "accent"; priority: number }
+export type StatusSegment = { text: string; tone: "primary" | "muted" | "accent"; priority: number }
 
 /**
  * Fits status segments into a character budget, dropping the lowest-value
@@ -111,6 +113,58 @@ function fitStatus(segments: StatusSegment[], budget: number): StatusSegment[] {
   const last = kept[kept.length - 1]
   if (last && total() > budget) last.text = `${last.text.slice(0, Math.max(1, last.text.length - (total() - budget) - 1))}…`
   return kept
+}
+
+/** Async counter buckets fed into the signal-only status line. */
+export type StatusCounts = { running: number; done: number; error: number; unknown: number; total: number }
+
+/** Latest activity text, already reduced to what the status line should show. */
+export type StatusActivity = { status: string; action: string; target?: string }
+
+/**
+ * Builds the signal-only plugin status segments: the app name, only the non-zero
+ * async counters (or a compact "idle" label when every counter is zero and there
+ * is no activity), the always-on DB size, and the MCP/plugin label only when it
+ * carries signal. Pure so it can be unit-tested without the renderer; width
+ * fitting stays in `fitStatus`.
+ */
+export function buildStatusSegments(input: {
+  counts: StatusCounts
+  activity?: StatusActivity
+  mcpLabel?: string
+  dbSize: string
+  includeStudioHint?: boolean
+  branch?: string
+  clock?: string
+}): StatusSegment[] {
+  const { counts, activity, mcpLabel } = input
+  const list: StatusSegment[] = [
+    // Brand stays; the version is dropped from the always-on line to save width.
+    { text: "Asynchronous Agent", tone: "primary", priority: 0 },
+  ]
+  // Signal-only counters: a zero counter is noise. When every counter is zero
+  // and there is no activity, collapse to a compact idle label.
+  const counters: string[] = []
+  if (counts.running > 0) counters.push(`● ${counts.running} run`)
+  if (counts.done > 0) counters.push(`✓ ${counts.done} done`)
+  if (counts.error > 0) counters.push(`✕ ${counts.error} err`)
+  if (counts.unknown > 0) counters.push(`? ${counts.unknown} unknown`)
+  if (counts.total > 0) counters.push(`Σ ${counts.total}`)
+  if (counters.length) list.push({ text: ` | ${counters.join(" · ")}`, tone: "muted", priority: 0 })
+  else if (!activity) list.push({ text: " · idle", tone: "muted", priority: 0 })
+  // MCP/plugin are hidden at 0/0 (the label is undefined then).
+  if (mcpLabel) list.push({ text: ` | ${mcpLabel}`, tone: "muted", priority: 1 })
+  // DB size is always-on; it is never gated by its value.
+  list.push({ text: ` | DB ${input.dbSize}`, tone: "muted", priority: 0 })
+  // Latest activity shows only when there is real text.
+  if (activity) {
+    list.push({ text: ` | ${activity.status} · ${activity.action}`, tone: "muted", priority: 2 })
+    if (activity.target) list.push({ text: ` · ${basename(activity.target)}`, tone: "muted", priority: 3 })
+  }
+  if (input.includeStudioHint) list.push({ text: " | /studio-panel · detail", tone: "accent", priority: 4 })
+  if (input.branch !== undefined) list.push({ text: ` | ${input.branch}`, tone: "muted", priority: 5 })
+  if (input.clock !== undefined) list.push({ text: ` | ${input.clock}`, tone: "muted", priority: 6 })
+  return list
 }
 
 /**
@@ -802,24 +856,16 @@ export function ResponsiveDock(props: { api: TuiPluginApi; id: string; sidebarVi
   const width = () =>
     Math.max(1, (size().width || 80) - 2 - (props.compact ? NATIVE_RESERVE : 0))
   const segments = (): StatusSegment[] => {
-    const list: StatusSegment[] = [
-      { text: `Asynchronous Agent · v${__PLUGIN_VERSION__}`, tone: "primary", priority: 0 },
-      { text: ` | ● ${identity().running} run · ✓ ${identity().done} done · ✕ ${identity().error} err${identity().unknown > 0 ? ` · ? ${identity().unknown} unknown` : ""} · Σ ${identity().total}`, tone: "muted", priority: 0 },
-      { text: ` | ${mcpPluginLabel(props.api)}`, tone: "muted", priority: 1 },
-      { text: ` | DB ${dbSize() ?? "—"}`, tone: "muted", priority: 2 },
-    ]
-    if (activity().latest) {
-      const detail = activityDetail(activity().latest!)
-      list.push({ text: ` | ${detail.status} · ${detail.action}`, tone: "muted", priority: 2 })
-      const target = detail.target ?? ""
-      if (target) list.push({ text: ` · ${basename(target)}`, tone: "muted", priority: 3 })
-    }
-    list.push({ text: " | /studio-panel · detail", tone: "accent", priority: 4 })
-    if (!props.compact) {
-      list.push({ text: ` | ${props.api.state.vcs?.branch ?? "local"}`, tone: "muted", priority: 5 })
-      list.push({ text: ` | ${clockLabel(now())}`, tone: "muted", priority: 6 })
-    }
-    return fitStatus(list, width())
+    const detail = activity().latest ? activityDetail(activity().latest!) : undefined
+    return fitStatus(buildStatusSegments({
+      counts: identity(),
+      activity: detail ? { status: detail.status, action: detail.action, target: detail.target } : undefined,
+      mcpLabel: mcpPluginLabel(props.api),
+      dbSize: dbSize() ?? "—",
+      includeStudioHint: true,
+      branch: props.compact ? undefined : (props.api.state.vcs?.branch ?? "local"),
+      clock: props.compact ? undefined : clockLabel(now()),
+    }), width())
   }
   const open = () => props.api.ui.dialog.replace(() => <props.api.ui.Dialog onClose={() => props.api.ui.dialog.clear()}>
     <box padding={1}>
@@ -866,11 +912,12 @@ function StatusBar(props: { api: TuiPluginApi }) {
   const theme = () => props.api.theme.current
   const now = createClock()
   useDbSizePoll()
+  const mcp = () => mcpPluginLabel(props.api)
   return (
     <box flexDirection="row" justifyContent="space-between" backgroundColor={theme().backgroundPanel} paddingLeft={1} paddingRight={1} width="100%" height={1} flexShrink={0}>
-      <text fg={theme().primary}><b>Asynchronous Agent · v{__PLUGIN_VERSION__}</b></text>
-      <Show when={size().width >= 65}>
-        <text fg={theme().textMuted}>{mcpPluginLabel(props.api)}</text>
+      <text fg={theme().primary}><b>Asynchronous Agent</b></text>
+      <Show when={size().width >= 65 && Boolean(mcp())}>
+        <text fg={theme().textMuted}>{mcp()}</text>
       </Show>
       <Show when={size().width >= 80}>
         <text fg={theme().textMuted}>DB {dbSize() ?? "—"}</text>

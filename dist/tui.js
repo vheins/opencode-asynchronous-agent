@@ -474,6 +474,8 @@ function abbreviateAgentName(name) {
 function mcpPluginLabel(api) {
   const mcp = api.state.mcp();
   const plugins = api.plugins.list().filter((item) => item.source !== "internal");
+  if (mcp.length === 0 && plugins.length === 0)
+    return;
   return `${mcp.filter((item) => item.status === "connected").length}/${mcp.length} MCP | ${plugins.filter((item) => item.active).length}/${plugins.length} plugin`;
 }
 function fitStatus(segments, budget) {
@@ -494,6 +496,86 @@ function fitStatus(segments, budget) {
   if (last && total() > budget)
     last.text = `${last.text.slice(0, Math.max(1, last.text.length - (total() - budget) - 1))}\u2026`;
   return kept;
+}
+function buildStatusSegments(input) {
+  const {
+    counts,
+    activity,
+    mcpLabel
+  } = input;
+  const list = [
+    {
+      text: "Asynchronous Agent",
+      tone: "primary",
+      priority: 0
+    }
+  ];
+  const counters = [];
+  if (counts.running > 0)
+    counters.push(`\u25CF ${counts.running} run`);
+  if (counts.done > 0)
+    counters.push(`\u2713 ${counts.done} done`);
+  if (counts.error > 0)
+    counters.push(`\u2715 ${counts.error} err`);
+  if (counts.unknown > 0)
+    counters.push(`? ${counts.unknown} unknown`);
+  if (counts.total > 0)
+    counters.push(`\u03A3 ${counts.total}`);
+  if (counters.length)
+    list.push({
+      text: ` | ${counters.join(" \xB7 ")}`,
+      tone: "muted",
+      priority: 0
+    });
+  else if (!activity)
+    list.push({
+      text: " \xB7 idle",
+      tone: "muted",
+      priority: 0
+    });
+  if (mcpLabel)
+    list.push({
+      text: ` | ${mcpLabel}`,
+      tone: "muted",
+      priority: 1
+    });
+  list.push({
+    text: ` | DB ${input.dbSize}`,
+    tone: "muted",
+    priority: 0
+  });
+  if (activity) {
+    list.push({
+      text: ` | ${activity.status} \xB7 ${activity.action}`,
+      tone: "muted",
+      priority: 2
+    });
+    if (activity.target)
+      list.push({
+        text: ` \xB7 ${basename(activity.target)}`,
+        tone: "muted",
+        priority: 3
+      });
+  }
+  if (input.includeStudioHint)
+    list.push({
+      text: " | /studio-panel \xB7 detail",
+      tone: "accent",
+      priority: 4
+    });
+  if (input.branch !== undefined)
+    list.push({
+      text: ` | ${input.branch}`,
+      tone: "muted",
+      priority: 5
+    });
+  if (input.clock !== undefined)
+    list.push({
+      text: ` | ${input.clock}`,
+      tone: "muted",
+      priority: 6
+    });
+  return list;
 }
 function createClock(interval = 1000) {
   const [now, setNow] = createSignal(Date.now());
@@ -1673,56 +1755,20 @@ function ResponsiveDock(props) {
   const NATIVE_RESERVE = 30;
   const width = () => Math.max(1, (size().width || 80) - 2 - (props.compact ? NATIVE_RESERVE : 0));
   const segments = () => {
-    const list = [{
-      text: `Asynchronous Agent \xB7 v${"0.14.1"}`,
-      tone: "primary",
-      priority: 0
-    }, {
-      text: ` | \u25CF ${identity().running} run \xB7 \u2713 ${identity().done} done \xB7 \u2715 ${identity().error} err${identity().unknown > 0 ? ` \xB7 ? ${identity().unknown} unknown` : ""} \xB7 \u03A3 ${identity().total}`,
-      tone: "muted",
-      priority: 0
-    }, {
-      text: ` | ${mcpPluginLabel(props.api)}`,
-      tone: "muted",
-      priority: 1
-    }, {
-      text: ` | DB ${dbSize() ?? "\u2014"}`,
-      tone: "muted",
-      priority: 2
-    }];
-    if (activity().latest) {
-      const detail = activityDetail(activity().latest);
-      list.push({
-        text: ` | ${detail.status} \xB7 ${detail.action}`,
-        tone: "muted",
-        priority: 2
-      });
-      const target = detail.target ?? "";
-      if (target)
-        list.push({
-          text: ` \xB7 ${basename(target)}`,
-          tone: "muted",
-          priority: 3
-        });
-    }
-    list.push({
-      text: " | /studio-panel \xB7 detail",
-      tone: "accent",
-      priority: 4
-    });
-    if (!props.compact) {
-      list.push({
-        text: ` | ${props.api.state.vcs?.branch ?? "local"}`,
-        tone: "muted",
-        priority: 5
-      });
-      list.push({
-        text: ` | ${clockLabel(now())}`,
-        tone: "muted",
-        priority: 6
-      });
-    }
-    return fitStatus(list, width());
+    const detail = activity().latest ? activityDetail(activity().latest) : undefined;
+    return fitStatus(buildStatusSegments({
+      counts: identity(),
+      activity: detail ? {
+        status: detail.status,
+        action: detail.action,
+        target: detail.target
+      } : undefined,
+      mcpLabel: mcpPluginLabel(props.api),
+      dbSize: dbSize() ?? "\u2014",
+      includeStudioHint: true,
+      branch: props.compact ? undefined : props.api.state.vcs?.branch ?? "local",
+      clock: props.compact ? undefined : clockLabel(now())
+    }), width());
   };
   const open = () => props.api.ui.dialog.replace(() => _$createComponent(props.api.ui.Dialog, {
     onClose: () => props.api.ui.dialog.clear(),
@@ -1840,8 +1886,9 @@ function StatusBar(props) {
   const theme = () => props.api.theme.current;
   const now = createClock();
   useDbSizePoll();
+  const mcp = () => mcpPluginLabel(props.api);
   return (() => {
-    var _el$108 = _$createElement("box"), _el$109 = _$createElement("text"), _el$110 = _$createElement("b"), _el$111 = _$createTextNode(`Asynchronous Agent \xB7 v`), _el$116 = _$createElement("text");
+    var _el$108 = _$createElement("box"), _el$109 = _$createElement("text"), _el$110 = _$createElement("b"), _el$116 = _$createElement("text");
     _$insertNode(_el$108, _el$109);
     _$insertNode(_el$108, _el$116);
     _$setProp(_el$108, "flexDirection", "row");
@@ -1852,15 +1899,14 @@ function StatusBar(props) {
     _$setProp(_el$108, "height", 1);
     _$setProp(_el$108, "flexShrink", 0);
     _$insertNode(_el$109, _el$110);
-    _$insertNode(_el$110, _el$111);
-    _$insert(_el$110, "0.14.1", null);
+    _$insertNode(_el$110, _$createTextNode(`Asynchronous Agent`));
     _$insert(_el$108, _$createComponent(Show, {
       get when() {
-        return size().width >= 65;
+        return _$memo(() => size().width >= 65)() && Boolean(mcp());
       },
       get children() {
         var _el$112 = _$createElement("text");
-        _$insert(_el$112, () => mcpPluginLabel(props.api));
+        _$insert(_el$112, mcp);
         _$effect((_$p) => _$setProp(_el$112, "fg", theme().textMuted, _$p));
         return _el$112;
       }
